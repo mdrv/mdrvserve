@@ -1357,11 +1357,13 @@ fn render_pdf_wrapper(filename: &str) -> String {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(filename);
-    format!(
-        "<iframe class=\"pdf-frame\" src=\"{}?raw=1\" title=\"{}\"></iframe>",
-        escape_attr(filename),
-        escape_attr(name)
-    )
+    // The src must be root-absolute: `filename` is a tracked-files key like
+    // `latihan/typ/x.pdf`, and the wrapper page itself is served at `/<key>`,
+    // so a relative src would resolve against the key's own directory and
+    // duplicate the path in --recursive mode.
+    let src = escape_attr(filename);
+    let title = escape_attr(name);
+    format!("<iframe class=\"pdf-frame\" src=\"/{src}?raw=1\" title=\"{title}\"></iframe>")
 }
 
 /// Body of the wrapper page for a tracked SVG: an <img> over the raw
@@ -1371,11 +1373,11 @@ fn render_svg_wrapper(filename: &str) -> String {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(filename);
-    format!(
-        "<img class=\"svg-frame\" src=\"{}?raw=1\" alt=\"{}\">",
-        escape_attr(filename),
-        escape_attr(name)
-    )
+    // Root-absolute src, like the pdf wrapper above: tracked-files keys are
+    // relative, so a relative src duplicates the path in --recursive mode.
+    let src = escape_attr(filename);
+    let alt = escape_attr(name);
+    format!("<img class=\"svg-frame\" src=\"/{src}?raw=1\" alt=\"{alt}\">")
 }
 
 /// Whether the `typst` binary is available on PATH. Cached for the process.
@@ -3932,6 +3934,24 @@ $$\n";
         assert_eq!(tracked.len(), 2, "pdf should be tracked with --include-pdf");
     }
 
+    #[test]
+    fn test_wrapper_src_is_root_absolute_for_nested_paths() {
+        // Regression: tracked-files keys are relative (`latihan/typ/x.pdf`)
+        // and the wrapper page is served at `/<key>`; a relative src would
+        // resolve against the key's own directory and duplicate the path in
+        // --recursive mode, so the frame 404s instead of showing the file.
+        let pdf = render_pdf_wrapper("latihan/typ/paket-kunci-full.pdf");
+        assert!(
+            pdf.contains(r#"src="/latihan/typ/paket-kunci-full.pdf?raw=1""#),
+            "nested pdf wrapper src must be root-absolute, got: {pdf}"
+        );
+        let svg = render_svg_wrapper("latihan/typ/icon.svg");
+        assert!(
+            svg.contains(r#"src="/latihan/typ/icon.svg?raw=1""#),
+            "nested svg wrapper src must be root-absolute, got: {svg}"
+        );
+    }
+
     #[tokio::test]
     async fn test_pdf_served_as_wrapper_page() {
         let (server, _temp_dir) = create_pdf_directory_server(true, false);
@@ -3941,7 +3961,7 @@ $$\n";
         let body = response.text();
         let content = extract_content(&body);
         assert!(
-            content.contains(r#"<iframe class="pdf-frame" src="doc.pdf?raw=1""#),
+            content.contains(r#"<iframe class="pdf-frame" src="/doc.pdf?raw=1""#),
             "wrapper should embed the raw pdf via iframe, got: {content}"
         );
         let data = extract_mdrv_data(&body);
@@ -4077,7 +4097,7 @@ $$\n";
         let response = server.get("/").await;
         assert_eq!(response.status_code(), 200);
         let content = extract_content(&response.text());
-        assert!(content.contains(r#"src="paper.pdf?raw=1""#));
+        assert!(content.contains(r#"src="/paper.pdf?raw=1""#));
 
         let raw = server.get("/paper.pdf").add_query_param("raw", "1").await;
         assert_eq!(raw.status_code(), 200);
@@ -4156,7 +4176,7 @@ $$\n";
         let body = response.text();
         let content = extract_content(&body);
         assert!(
-            content.contains(r#"<img class="svg-frame" src="icon.svg?raw=1""#),
+            content.contains(r#"<img class="svg-frame" src="/icon.svg?raw=1""#),
             "wrapper should embed the raw svg via img, got: {content}"
         );
         let data = extract_mdrv_data(&body);
@@ -4289,7 +4309,7 @@ $$\n";
         let response = server.get("/").await;
         assert_eq!(response.status_code(), 200);
         let content = extract_content(&response.text());
-        assert!(content.contains(r#"src="icon.svg?raw=1""#));
+        assert!(content.contains(r#"src="/icon.svg?raw=1""#));
 
         let raw = server.get("/icon.svg").add_query_param("raw", "1").await;
         assert_eq!(raw.status_code(), 200);
